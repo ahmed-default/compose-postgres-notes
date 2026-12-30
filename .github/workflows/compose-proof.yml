@@ -15,6 +15,7 @@ jobs:
     outputs:
       rows_before: ${{ steps.demo.outputs.rows_before }}
       rows_after: ${{ steps.demo.outputs.rows_after }}
+      first_wait: ${{ steps.demo.outputs.first_wait }}
       app_wait: ${{ steps.demo.outputs.app_wait }}
     steps:
       - name: Check out the repository, with its history
@@ -57,6 +58,7 @@ jobs:
     outputs:
       rows_before: ${{ steps.demo.outputs.rows_before }}
       rows_after: ${{ steps.demo.outputs.rows_after }}
+      first_wait: ${{ steps.demo.outputs.first_wait }}
       app_wait: ${{ steps.demo.outputs.app_wait }}
     steps:
       - name: Check out the repository
@@ -78,3 +80,86 @@ jobs:
           echo "rows after down/up:  ${{ steps.demo.outputs.rows_after }}"
           test "${{ steps.demo.outputs.rows_before }}" -ge 1
           test "${{ steps.demo.outputs.rows_after }}" -eq "${{ steps.demo.outputs.rows_before }}"
+
+  healthchecks:
+    name: Healthchecks, depends_on and restart
+    runs-on: ubuntu-latest
+    outputs:
+      compose_wait_ms: ${{ steps.up.outputs.compose_wait_ms }}
+      app_wait: ${{ steps.logs.outputs.app_wait }}
+      restart_seconds: ${{ steps.restart.outputs.restart_seconds }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Start from an empty volume
+        run: docker compose down --volumes --remove-orphans
+
+      - name: Bring the stack up and wait until every service is healthy
+        id: up
+        run: |
+          set -euo pipefail
+          start=$(date +%s%3N)
+          docker compose up -d --build --wait --wait-timeout 180
+          end=$(date +%s%3N)
+          echo "compose_wait_ms=$((end - start))" >>"$GITHUB_OUTPUT"
+          echo "compose up --wait returned after $((end - start)) ms" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Show the state of each service
+        run: |
+          docker compose ps --format 'table {{.Service}}\t{{.Status}}' | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Show how long the app itself waited for postgres
+        id: logs
+        run: |
+          set -euo pipefail
+          line="$(docker compose logs app | grep -o 'db ready after [0-9]*ms (attempts: [0-9]*)' | head -1)"
+          echo "app-side wait: ${line:-not logged}" | tee -a "$GITHUB_STEP_SUMMARY"
+          ms="$(printf '%s' "$line" | grep -o 'after [0-9]*' | grep -o '[0-9]*' | head -1)"
+          echo "app_wait=${ms:-0}" >>"$GITHUB_OUTPUT"
+
+      - name: Kill the app container and watch it come back
+        id: restart
+        run: |
+          set -euo pipefail
+          cid="$(docker compose ps -q app)"
+          docker kill "$cid"
+          start=$(date +%s)
+          for _ in $(seq 1 90); do
+            status="$(docker compose ps --format '{{.Status}}' app || true)"
+            case "$status" in
+              *healthy*)
+                secs=$(( $(date +%s) - start ))
+                echo "the app was running and healthy ${secs}s after docker kill" | tee -a "$GITHUB_STEP_SUMMARY"
+                echo "restart_seconds=$secs" >>"$GITHUB_OUTPUT"
+                exit 0
+                ;;
+            esac
+            sleep 1
+          done
+          echo "the app did not come back healthy within 90s" | tee -a "$GITHUB_STEP_SUMMARY"
+          docker compose logs --tail 40 app
+          exit 1
+
+  summary:
+    name: Summary
+    needs: [no-volume, with-volume, healthchecks]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write the whole picture into the run summary
+        run: |
+          {
+            echo "## What a volume buys you"
+            echo ""
+            echo "| run | rows before down/up | rows after down/up |"
+            echo "| --- | ---: | ---: |"
+            echo "| no volume | ${{ needs.no-volume.outputs.rows_before }} | ${{ needs.no-volume.outputs.rows_after }} |"
+            echo "| named volume | ${{ needs.with-volume.outputs.rows_before }} | ${{ needs.with-volume.outputs.rows_after }} |"
+            echo ""
+            echo "| wait | value |"
+            echo "| --- | ---: |"
+            echo "| app waited for postgres, no healthcheck, first start | ${{ needs.no-volume.outputs.first_wait }} ms |"
+            echo "| app waited for postgres, depends_on service_healthy | ${{ needs.healthchecks.outputs.app_wait }} ms |"
+            echo "| compose up --wait for the whole stack | ${{ needs.healthchecks.outputs.compose_wait_ms }} ms |"
+            echo "| app running and healthy again after docker kill | ${{ needs.healthchecks.outputs.restart_seconds }} s |"
+          } >>"$GITHUB_STEP_SUMMARY"
