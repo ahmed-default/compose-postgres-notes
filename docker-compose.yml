@@ -1,4 +1,5 @@
-# The app and a postgres service, with the database on a named volume.
+# The app and a postgres service: the database on a named volume, a healthcheck
+# on both services, and the app only started once the database is healthy.
 services:
   app:
     build: .
@@ -10,6 +11,16 @@ services:
       PGUSER: notes
       PGPASSWORD: notes
       PGDATABASE: notes
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
 
   db:
     image: postgres:16-alpine
@@ -20,6 +31,13 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U notes -d notes"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
 
 volumes:
   pgdata:
