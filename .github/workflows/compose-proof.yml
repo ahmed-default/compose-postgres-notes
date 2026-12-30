@@ -95,6 +95,30 @@ jobs:
       - name: Start from an empty volume
         run: docker compose down --volumes --remove-orphans
 
+      - name: Probe what this daemon does with a restart policy
+        run: |
+          set -uo pipefail
+          for policy in always unless-stopped; do
+            docker rm -f "probe-${policy}" >/dev/null 2>&1 || true
+            docker run -d --name "probe-${policy}" --restart "$policy" alpine:3.20 sleep 60 >/dev/null
+          done
+          sleep 12
+          for policy in always unless-stopped; do
+            docker kill "probe-${policy}" >/dev/null
+          done
+          sleep 10
+          {
+            echo ""
+            echo "### restart policy probe, plain alpine containers with nothing else in them"
+            echo ""
+            echo '```'
+            docker ps -a --filter name=probe- --format 'table {{.Names}}\t{{.Status}}'
+            for policy in always unless-stopped; do
+              echo "${policy}: $(docker inspect --format '{{.State.Status}} restarting={{.Restarting}}' "probe-${policy}")"
+            done
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
       - name: Bring the stack up and wait until every service is healthy
         id: up
         run: |
