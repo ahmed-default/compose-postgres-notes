@@ -103,9 +103,10 @@ jobs:
             docker run -d --name "probe-${policy}" --restart "$policy" alpine:3.20 sleep 60 >/dev/null
           done
           sleep 12
-          for policy in always unless-stopped; do
-            docker kill "probe-${policy}" >/dev/null
-          done
+          echo "killing probe-always through the docker API"
+          docker kill probe-always >/dev/null
+          echo "killing the process inside probe-unless-stopped"
+          docker exec probe-unless-stopped kill -TERM 1 || true
           sleep 10
           {
             echo ""
@@ -113,9 +114,6 @@ jobs:
             echo ""
             echo '```'
             docker ps -a --filter name=probe- --format 'table {{.Names}}\t{{.Status}}'
-            for policy in always unless-stopped; do
-              echo "${policy}: $(docker inspect --format '{{.State.Status}} restarting={{.Restarting}}' "probe-${policy}")"
-            done
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
 
@@ -152,7 +150,7 @@ jobs:
           # Docker only arms a restart policy once the container has been up for
           # 10 seconds, so give it a few more before killing it.
           sleep 12
-          docker kill "$cid"
+          docker exec "$cid" kill -TERM 1
           start=$(date +%s)
           result=no
           state=unknown
