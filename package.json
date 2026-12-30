@@ -1,0 +1,17 @@
+{
+  "name": "compose-postgres-notes",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A small notes API on Postgres, run with docker compose, used to prove what a named volume is actually for",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "4.21.2",
+    "pg": "8.13.1"
+  }
+}
