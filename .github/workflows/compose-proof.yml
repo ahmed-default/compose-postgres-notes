@@ -125,6 +125,9 @@ jobs:
           cid="$(docker compose ps -q app)"
           policy="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$cid")"
           echo "restart policy on the app container: ${policy:-none}"
+          # Docker only arms a restart policy once the container has been up for
+          # 10 seconds, so give it a few more before killing it.
+          sleep 12
           docker kill "$cid"
           start=$(date +%s)
           result=no
