@@ -48,6 +48,9 @@ echo "== $project: bring the stack up"
 # shellcheck disable=SC2086
 dc up -d $build_flag
 wait_for_app "first start" || exit 1
+first_wait="$(dc logs app 2>&1 | grep -o 'db ready after [0-9]*ms (attempts: [0-9]*)' | head -1)"
+first_wait_ms="$(printf '%s' "${first_wait:-}" | grep -o 'after [0-9]*' | grep -o '[0-9]*' | head -1)"
+echo "$project: app-side wait on the first start: ${first_wait:-not logged}"
 
 echo "== $project: post a note"
 post="$(curl -fsS -X POST "$base/api/notes" -H 'content-type: application/json' \
@@ -78,6 +81,7 @@ app_wait_ms="$(printf '%s' "${app_wait:-}" | grep -o 'after [0-9]*' | grep -o '[
 app_wait_ms="${app_wait_ms:-0}"
 
 note_out rows_before "$rows_before"
+note_out first_wait "${first_wait_ms:-0}"
 note_out rows_after "$rows_after"
 note_out app_wait "$app_wait_ms"
 
@@ -91,6 +95,7 @@ note_out app_wait "$app_wait_ms"
   echo "volumes after down     -> ${volumes:-none}"
   echo "rows after down/up     -> $rows_after"
   echo "GET /api/notes after   -> $body"
-  echo "app-side wait          -> ${app_wait:-not logged}"
+  echo "first-start app wait   -> ${first_wait:-not logged}"
+  echo "second-start app wait  -> ${app_wait:-not logged}"
   echo '```'
 } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
