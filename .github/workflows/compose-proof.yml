@@ -121,28 +121,44 @@ jobs:
       - name: Kill the app container and watch it come back
         id: restart
         run: |
-          set -euo pipefail
+          set -uo pipefail
           cid="$(docker compose ps -q app)"
           policy="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$cid")"
-          echo "restart policy on the app container: ${policy:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "restart policy on the app container: ${policy:-none}"
           docker kill "$cid"
           start=$(date +%s)
+          result=no
+          state=unknown
           for _ in $(seq 1 60); do
-            state="$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}nohealth{{end}}' "$cid" 2>/dev/null || echo gone)"
+            state="$(docker inspect --format '{{.State.Status}}/{{if .State.Health}}{{.State.Health.Status}}{{else}}nohealth{{end}}' "$cid" 2>/dev/null || echo gone)"
             echo "t+$(( $(date +%s) - start ))s: $state"
-            case "$state" in
-              "running healthy")
-                secs=$(( $(date +%s) - start ))
-                echo "the app was running and healthy ${secs}s after docker kill" | tee -a "$GITHUB_STEP_SUMMARY"
-                echo "restart_seconds=$secs" >>"$GITHUB_OUTPUT"
-                exit 0
-                ;;
-            esac
+            if [ "$state" = "running/healthy" ]; then
+              result=yes
+              break
+            fi
             sleep 1
           done
-          echo "the app did not come back healthy within 60s" | tee -a "$GITHUB_STEP_SUMMARY"
-          docker ps -a --filter "label=com.docker.compose.service=app"
-          docker compose logs --timestamps --tail 30 app
+          secs=$(( $(date +%s) - start ))
+          {
+            echo ""
+            echo "### restart test"
+            echo ""
+            echo "- restart policy the daemon has on the container: ${policy:-none}"
+            echo "- last state seen: $state"
+            echo "- app healthy again after docker kill: $result (${secs}s)"
+            echo ""
+            echo '```'
+            docker inspect --format '{{json .State}}' "$cid"
+            docker ps -a --format 'table {{.Names}}\t{{.Status}}'
+            echo ""
+            echo "app log, with timestamps:"
+            docker compose logs --timestamps --tail 40 app
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          if [ "$result" = yes ]; then
+            echo "restart_seconds=$secs" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
           exit 1
 
   summary:
