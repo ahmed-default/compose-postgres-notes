@@ -123,12 +123,15 @@ jobs:
         run: |
           set -euo pipefail
           cid="$(docker compose ps -q app)"
+          policy="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$cid")"
+          echo "restart policy on the app container: ${policy:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
           docker kill "$cid"
           start=$(date +%s)
-          for _ in $(seq 1 90); do
-            status="$(docker compose ps --format '{{.Status}}' app || true)"
-            case "$status" in
-              *healthy*)
+          for _ in $(seq 1 60); do
+            state="$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}nohealth{{end}}' "$cid" 2>/dev/null || echo gone)"
+            echo "t+$(( $(date +%s) - start ))s: $state"
+            case "$state" in
+              "running healthy")
                 secs=$(( $(date +%s) - start ))
                 echo "the app was running and healthy ${secs}s after docker kill" | tee -a "$GITHUB_STEP_SUMMARY"
                 echo "restart_seconds=$secs" >>"$GITHUB_OUTPUT"
@@ -137,8 +140,9 @@ jobs:
             esac
             sleep 1
           done
-          echo "the app did not come back healthy within 90s" | tee -a "$GITHUB_STEP_SUMMARY"
-          docker compose logs --tail 40 app
+          echo "the app did not come back healthy within 60s" | tee -a "$GITHUB_STEP_SUMMARY"
+          docker ps -a --filter "label=com.docker.compose.service=app"
+          docker compose logs --timestamps --tail 30 app
           exit 1
 
   summary:
