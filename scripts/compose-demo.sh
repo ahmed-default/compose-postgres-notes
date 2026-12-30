@@ -50,25 +50,27 @@ dc up -d $build_flag
 wait_for_app "first start" || exit 1
 
 echo "== $project: post a note"
-curl -fsS -X POST "$base/api/notes" -H 'content-type: application/json' \
-  -d '{"text":"this note should outlive a compose down and up"}' | jq .
+post="$(curl -fsS -X POST "$base/api/notes" -H 'content-type: application/json' \
+  -d '{"text":"this note should outlive a compose down and up"}')"
+echo "$post" | jq .
 rows_before="$(rows)"
 echo "$project: rows before down/up: $rows_before"
 
 echo "== $project: docker compose down (no -v, so named volumes would be kept)"
 dc down
 
-echo "== $project: volumes the project left behind"
-docker volume ls --filter "label=com.docker.compose.project=$project" \
-  --format 'table {{.Name}}\t{{.Driver}}'
+volumes="$(docker volume ls --filter "label=com.docker.compose.project=$project" \
+  --format '{{.Name}} ({{.Driver}})' | tr '\n' ' ')"
+echo "== $project: volumes the project left behind: ${volumes:-none}"
 
 echo "== $project: bring it back up"
 dc up -d
 wait_for_app "second start" || exit 1
 
 rows_after="$(rows)"
+body="$(curl -fsS "$base/api/notes")"
 echo "$project: rows after down/up: $rows_after"
-echo "$project: what the api returns now: $(curl -fsS "$base/api/notes")"
+echo "$project: what the api returns now: $body"
 
 app_wait="$(dc logs app 2>&1 | grep -o 'db ready after [0-9]*ms (attempts: [0-9]*)' | tail -1)"
 echo "$project: app-side wait for postgres: ${app_wait:-not logged}"
@@ -84,8 +86,11 @@ note_out app_wait "$app_wait_ms"
   echo "### $project"
   echo ""
   echo '```'
-  echo "rows before down/up: $rows_before"
-  echo "rows after down/up:  $rows_after"
-  echo "app-side wait for postgres: ${app_wait:-not logged}"
+  echo "POST /api/notes        -> $(echo "$post" | tr -d '\n')"
+  echo "rows before down/up    -> $rows_before"
+  echo "volumes after down     -> ${volumes:-none}"
+  echo "rows after down/up     -> $rows_after"
+  echo "GET /api/notes after   -> $body"
+  echo "app-side wait          -> ${app_wait:-not logged}"
   echo '```'
 } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
