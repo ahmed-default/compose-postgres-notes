@@ -1,0 +1,22 @@
+# First attempt: the app and a postgres service. No volume for the database.
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: notes
+      PGPASSWORD: notes
+      PGDATABASE: notes
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: notes
+      POSTGRES_PASSWORD: notes
+      POSTGRES_DB: notes
+    volumes:
+      # The only mount is the schema, read-only. Nothing holds the data.
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
