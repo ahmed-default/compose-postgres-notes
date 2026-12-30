@@ -1,0 +1,52 @@
+name: compose-proof
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  no-volume:
+    name: Without a volume the data is gone
+    runs-on: ubuntu-latest
+    outputs:
+      rows_before: ${{ steps.demo.outputs.rows_before }}
+      rows_after: ${{ steps.demo.outputs.rows_after }}
+      app_wait: ${{ steps.demo.outputs.app_wait }}
+    steps:
+      - name: Check out the repository, with its history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Take docker-compose.yml from the commit that first added it
+        run: |
+          set -euo pipefail
+          sha="$(git log --diff-filter=A --format=%H -- docker-compose.yml | tail -n 1)"
+          git show "$sha:docker-compose.yml" >"$RUNNER_TEMP/compose.yml"
+          echo "compose file from commit $sha" | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo ""
+            echo '```yaml'
+            cat "$RUNNER_TEMP/compose.yml"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          if grep -q '/var/lib/postgresql' "$RUNNER_TEMP/compose.yml"; then
+            echo "the extracted compose file already mounts the data directory" >&2
+            exit 1
+          fi
+
+      - name: Post a note, take the stack down, bring it up, read the note back
+        id: demo
+        run: bash scripts/compose-demo.sh "$RUNNER_TEMP/compose.yml" no-volume --build
+
+      - name: Fail unless the note really was lost
+        run: |
+          set -euo pipefail
+          echo "rows before down/up: ${{ steps.demo.outputs.rows_before }}"
+          echo "rows after down/up:  ${{ steps.demo.outputs.rows_after }}"
+          test "${{ steps.demo.outputs.rows_before }}" -ge 1
+          test "${{ steps.demo.outputs.rows_after }}" -eq 0
