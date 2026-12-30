@@ -50,3 +50,31 @@ jobs:
           echo "rows after down/up:  ${{ steps.demo.outputs.rows_after }}"
           test "${{ steps.demo.outputs.rows_before }}" -ge 1
           test "${{ steps.demo.outputs.rows_after }}" -eq 0
+
+  with-volume:
+    name: With a named volume the note survives
+    runs-on: ubuntu-latest
+    outputs:
+      rows_before: ${{ steps.demo.outputs.rows_before }}
+      rows_after: ${{ steps.demo.outputs.rows_after }}
+      app_wait: ${{ steps.demo.outputs.app_wait }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Show the volume the compose file declares
+        run: |
+          set -euo pipefail
+          sed -n '/^volumes:/,$p' docker-compose.yml | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Post a note, take the stack down, bring it up, read the note back
+        id: demo
+        run: bash scripts/compose-demo.sh docker-compose.yml with-volume --build
+
+      - name: Fail unless the note survived
+        run: |
+          set -euo pipefail
+          echo "rows before down/up: ${{ steps.demo.outputs.rows_before }}"
+          echo "rows after down/up:  ${{ steps.demo.outputs.rows_after }}"
+          test "${{ steps.demo.outputs.rows_before }}" -ge 1
+          test "${{ steps.demo.outputs.rows_after }}" -eq "${{ steps.demo.outputs.rows_before }}"
